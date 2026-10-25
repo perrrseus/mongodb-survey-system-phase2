@@ -273,3 +273,58 @@ def test_filling_and_statistics_templates_do_not_inject_user_content_with_inner_
     template_dir = Path(__file__).parents[1] / "app" / "templates"
     assert "innerHTML" not in (template_dir / "fill.html").read_text(encoding="utf-8")
     assert "innerHTML" not in (template_dir / "statistics.html").read_text(encoding="utf-8")
+
+
+def test_integer_only_survives_version_edit_and_rejects_decimal_answer(logged_in, db):
+    question = create_question(logged_in, {
+        "type": "number", "text": "人数", "validation": {"min": 0, "integer_only": True},
+    })
+    qid, first_version_id = question["_id"], question["current_version_id"]
+
+    managed_version = logged_in.post(
+        f"/api/questions/{qid}/versions",
+        json={
+            "parent_version_id": first_version_id, "type": "number", "text": "参与人数",
+            "validation": {"min": 0, "integer_only": True},
+        },
+    )
+    assert managed_version.status_code == 201
+    managed = managed_version.get_json()["data"]
+    assert managed["validation"]["integer_only"] is True
+
+    survey = create_survey(logged_in, title="整数校验回归")
+    add_reference(logged_in, survey["_id"], qid, managed["_id"])
+    survey_edit = logged_in.put(
+        f"/api/surveys/{survey['_id']}/questions/{qid}",
+        json={
+            "parent_version_id": managed["_id"], "type": "number", "text": "最终人数",
+            "validation": {"min": 0, "integer_only": True},
+        },
+    )
+    assert survey_edit.status_code == 200
+    edited = survey_edit.get_json()["data"]
+    assert edited["validation"]["integer_only"] is True
+    assert db.question_versions.find_one({"_id": edited["question_version_id"]})["validation"]["integer_only"] is True
+
+    published = logged_in.post(f"/api/surveys/{survey['_id']}/publish", json={})
+    assert published.status_code == 200, published.get_json()
+    public_id = published.get_json()["data"]["public_id"]
+    rejected = logged_in.post(
+        f"/api/public/surveys/{public_id}/responses",
+        json={"answers": [{"question_id": qid, "value": 1.5}]},
+    )
+    assert rejected.status_code == 400
+    assert db.responses.count_documents({"survey_id": ObjectId(survey["_id"])}) == 0
+
+
+def test_integer_only_controls_are_wired_in_both_version_editors():
+    template_dir = Path(__file__).parents[1] / "app" / "templates"
+    question_manager = (template_dir / "questions.html").read_text(encoding="utf-8")
+    survey_editor = (template_dir / "editor.html").read_text(encoding="utf-8")
+
+    assert "version-integer-only" in question_manager
+    assert "validation.integer_only===true" in question_manager
+    assert "integer_only:$('version-integer-only').checked" in question_manager
+    assert "q-integer-only" in survey_editor
+    assert "v.integer_only===true" in survey_editor
+    assert "integer_only:$('q-integer-only').checked" in survey_editor
