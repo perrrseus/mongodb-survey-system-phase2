@@ -1,17 +1,14 @@
-# 设计决策
+# 第二阶段设计决策
 
-以下是本阶段由人工需求明确确认、实现中遵守的决定：
-
-- `username` 区分大小写，仅建立唯一索引，不引入邮箱或角色。
-- 只使用 `users`、`surveys`、`responses` 三个核心 collection。
-- questions、options 与 jump_rules 均嵌入 survey；response 独立存储。
-- question 与 option 使用后端生成的稳定 `question_id` / `option_id`，不引用数组下标或显示文本。
-- 填空能力明确分为 `text` 与 `number` 两类。
-- 跳转规则只允许向后，按数组顺序取第一条命中规则，不实现通用表达式引擎。
-- 匿名是业务匿名：系统仍保存 `respondent_id`，创建者侧统计不展示身份。
-- 不创建 statistics collection；统计通过 responses 的 MongoDB Aggregation Pipeline 实时产生。
-- 发布通过独立接口完成完整校验；发布后冻结问卷结构和 deadline。
-- 重复提交只做普通后端查询检查，不引入事务、锁或复杂并发机制。
-- 认证使用 Flask Session + Cookie，不使用 JWT。
-- closed 是终态；deadline 到期只在访问和提交时动态判断，不改写 status。
-
+- 沿用第一阶段 ID 约定：用户/问卷/题库使用 `ObjectId`，逻辑题目、版本和选项使用稳定字符串 ID。
+- `questions` 只保存身份、所有权、共享、生命周期和当前版本指针；内容只存在于不可变的 `question_versions`。
+- 问卷只持有确切题目版本引用；读取 API 展开版本内容以兼容第一阶段前端和 API 消费方式。
+- 旧的“在问卷内编辑题目”接口保留，但内容变化会创建新版本并只切换该草稿问卷；不会原地修改版本。
+- 恢复版本只移动 `current_version_id`。此后编辑会使用全局下一个版本号，并以恢复到的版本作为 parent。
+- `required` 和 `jump_rules` 属于问卷引用；选项、题型、题干与 validation 属于版本。
+- 归档和取消共享只阻止新引用。既有草稿、已发布问卷及回答通过其固定引用继续工作。
+- 共享接收者只读；个性化修改创建带来源 ID 的独立派生题。共享不授予任何问卷回答查看权。
+- 题库属于单一用户且仅保存逻辑题目 ID；权限取消后的条目保留但不可用于新引用。
+- 匿名问卷的 response 不保存 `respondent_id`。因此匿名模式下不基于账号执行“禁止重复提交”；不引入指纹或其他隐式身份追踪。
+- 跨问卷统计严格按 `question_version_id` 汇总，只查询当前用户拥有的问卷；不实现跨版本合并。
+- 保留第一阶段题型、后端路径重算、向后跳转、发布冻结、实时聚合统计和 Flask Session；不引入团队题库、复杂 ACL、统计 collection 或事务框架。

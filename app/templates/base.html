@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <header><a href="/surveys">MongoDB 问卷系统</a><nav><a href="/surveys">我的问卷</a></nav></header>
+  <header><a href="/surveys">MongoDB 问卷系统</a><nav><a href="/surveys">我的问卷</a><a href="/questions">我的题目</a><a href="/question-banks">题库</a></nav></header>
   <main>{% block content %}{% endblock %}</main>
   <script>
     async function api(url, options={}) {

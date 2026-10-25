@@ -72,8 +72,12 @@ def validate_submission_path(questions, submitted_answers):
         raise BusinessError("提交包含跳转路径中被跳过的题目")
 
     return [
-        {"question_id": qid, "value": answer_map[qid]}
-        for qid in visited
-        if qid in answer_map
+        {
+            "question_id": question["question_id"],
+            "question_version_id": question.get("question_version_id"),
+            "value": answer_map[question["question_id"]],
+        }
+        for question in questions
+        if question["question_id"] in visited and question["question_id"] in answer_map
     ]
 

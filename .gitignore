@@ -3,6 +3,8 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 .pytest_cache/
 pytest-cache-files-*/
 .idea/
@@ -13,4 +15,15 @@ pytest-cache-files-*/
 .coverage
 htmlcov/
 .mongodb-data/
+backup_phase1/
+backup_*/
+dump/
+*.archive
+*.bson
+*.metadata.json
+tmp/
+temp/
+*.tmp
+*.swp
+*~
 

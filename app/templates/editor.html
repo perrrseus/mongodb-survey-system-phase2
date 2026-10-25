@@ -3,46 +3,63 @@
 {% block content %}
 <section class="card">
   <div class="row"><h1>问卷编辑器</h1><span id="status" class="badge"></span></div>
-  <div class="grid2">
-    <label>标题<input id="survey-title"></label>
-    <label>截止时间<input id="deadline" type="datetime-local"></label>
-  </div>
+  <div class="grid2"><label>标题<input id="survey-title"></label><label>截止时间<input id="deadline" type="datetime-local"></label></div>
   <label>描述<textarea id="description"></textarea></label>
-  <div class="checks"><label><input id="anonymous" type="checkbox"> 创建者查看统计时隐藏填写者身份</label><label><input id="multiple" type="checkbox"> 允许重复提交</label></div>
+  <div class="checks"><label><input id="anonymous" type="checkbox"> 匿名回答（不保存填写者用户 ID）</label><label><input id="multiple" type="checkbox"> 允许重复提交</label></div>
   <div class="actions"><button id="save-info" onclick="saveInfo()">保存基本信息</button><button id="publish-button" onclick="publishSurvey()">发布</button><button id="close-button" class="danger" onclick="closeSurvey()">关闭</button><a id="fill-link" class="button secondary" hidden>填写页面</a><a class="button secondary" href="statistics">统计</a></div>
 </section>
 <section class="card">
-  <h2>题目</h2>
-  <p class="hint">题目 JSON 直接对应 MongoDB 嵌入结构。新增时省略 question_id/option_id，后端会生成稳定 ID；编辑时可配置 validation 与 jump_rules。</p>
+  <div class="row"><h2>问卷题目</h2><span class="hint">已发布问卷固定使用当前显示的版本</span></div>
   <div id="questions"></div>
-  <h3 id="form-title">添加题目</h3>
-  <label>题目配置 JSON<textarea id="question-json" class="code" rows="12">{
-  "type": "single_choice",
-  "title": "示例单选题",
-  "required": true,
-  "options": [{"label": "选项A"}, {"label": "选项B"}],
-  "jump_rules": []
-}</textarea></label>
-  <div class="actions"><button id="save-question" onclick="saveQuestion()">添加题目</button><button class="secondary" onclick="resetQuestionForm()">取消编辑</button></div>
+</section>
+<section class="card editable">
+  <h2 id="form-title">新建题目并加入问卷</h2>
+  <div class="grid2"><label>题型<select id="q-type" onchange="toggleFields()"><option value="single_choice">单选</option><option value="multiple_choice">多选</option><option value="text">文本</option><option value="number">数字</option></select></label><label>题干<input id="q-title" required></label></div>
+  <label id="options-wrap">选项（每行一个）<textarea id="q-options" rows="4">选项A
+选项B</textarea></label>
+  <div class="grid2" id="validation-wrap"><label>最小值/最短长度/最少选择<input id="q-min" type="number"></label><label>最大值/最长长度/最多选择<input id="q-max" type="number"></label></div>
+  <label><input id="q-required" type="checkbox"> 在本问卷中必答</label>
+  <div class="actions"><button id="save-question" onclick="saveQuestion()">新建并加入</button><button class="secondary" onclick="resetQuestionForm()">取消编辑</button></div>
+</section>
+<section class="card editable">
+  <h2>从我的题目 / 共享题目选择</h2>
+  <div class="grid2"><label>来源<select id="library-bank" onchange="filterLibrary()"><option value="">全部可用题目</option></select></label><label>题目<select id="library-question" onchange="loadVersions()"></select></label></div>
+  <label>版本<select id="library-version"></select></label>
+  <label><input id="library-required" type="checkbox"> 在本问卷中必答</label>
+  <button onclick="addFromLibrary()">加入问卷</button>
+</section>
+<section class="card editable">
+  <h2>跳转规则</h2>
+  <div class="grid2"><label>来源题目<select id="jump-source" onchange="refreshJumpOperators()"></select></label><label>目标题目<select id="jump-target"></select></label></div>
+  <div class="grid2"><label>条件<select id="jump-operator"></select></label><label>比较值<input id="jump-value" placeholder="单/多选填选项文字，数字题填数字"></label></div>
+  <div class="actions"><button onclick="addJumpRule()">添加规则</button><button class="secondary" onclick="clearJumpRules()">清空来源题目的规则</button></div>
+  <div id="jump-rules" class="hint"></div>
 </section>
 {% endblock %}
 {% block scripts %}
 <script>
-const surveyId='{{ survey_id }}'; let survey; let editingQid=null;
-const statusEl=document.getElementById('status'), surveyTitleEl=document.getElementById('survey-title'), descriptionEl=document.getElementById('description'), anonymousEl=document.getElementById('anonymous'), multipleEl=document.getElementById('multiple'), deadlineEl=document.getElementById('deadline'), fillLinkEl=document.getElementById('fill-link'), questionsEl=document.getElementById('questions'), formTitleEl=document.getElementById('form-title'), questionJsonEl=document.getElementById('question-json');
-const examples={single_choice:{type:'single_choice',title:'单选题',required:true,options:[{label:'选项A'},{label:'选项B'}],jump_rules:[]},multiple_choice:{type:'multiple_choice',title:'多选题',required:true,options:[{label:'选项A'},{label:'选项B'}],validation:{min_choices:1,max_choices:2},jump_rules:[]},text:{type:'text',title:'文本题',required:false,validation:{min_length:0,max_length:200}},number:{type:'number',title:'数字题',required:true,validation:{min:0,max:100,integer_only:true},jump_rules:[]}};
-async function load(){try{survey=await api(`/api/surveys/${surveyId}`); statusEl.textContent=survey.status; surveyTitleEl.value=survey.title; descriptionEl.value=survey.description; anonymousEl.checked=survey.allow_anonymous; multipleEl.checked=survey.allow_multiple_submissions; deadlineEl.value=survey.deadline ? survey.deadline.slice(0,16):''; const frozen=survey.status!=='draft'; [surveyTitleEl,descriptionEl,anonymousEl,multipleEl,deadlineEl,questionJsonEl,document.getElementById('save-info'),document.getElementById('save-question'),document.getElementById('publish-button')].forEach(el=>el.disabled=frozen); document.getElementById('close-button').disabled=survey.status!=='published'; if(survey.status==='published'){fillLinkEl.hidden=false; fillLinkEl.href=`/survey/${survey.public_id}`;} renderQuestions();}catch(e){showError(e)}}
-function renderQuestions(){const frozen=survey.status!=='draft';questionsEl.innerHTML=survey.questions.length?survey.questions.map((q,i)=>`<article class="question"><div><strong>${i+1}. ${escapeHtml(q.title)}</strong><span class="badge">${q.type}</span><small>${q.question_id}</small></div><div class="actions"><button onclick="move(${i},-1)" ${frozen||i===0?'disabled':''}>↑</button><button onclick="move(${i},1)" ${frozen||i===survey.questions.length-1?'disabled':''}>↓</button><button onclick="editQuestion('${q.question_id}')" ${frozen?'disabled':''}>编辑</button><button class="danger" onclick="removeQuestion('${q.question_id}')" ${frozen?'disabled':''}>删除</button></div></article>`).join(''):'<p class="hint">尚未添加题目。</p>';}
-function escapeHtml(v){const e=document.createElement('div');e.textContent=v;return e.innerHTML;}
-async function saveInfo(){try{survey=await api(`/api/surveys/${surveyId}`,{method:'PUT',body:JSON.stringify({title:surveyTitleEl.value,description:descriptionEl.value,deadline:deadlineEl.value||null,allow_anonymous:anonymousEl.checked,allow_multiple_submissions:multipleEl.checked})});alert('已保存');}catch(e){showError(e)}}
-async function saveQuestion(){try{const data=JSON.parse(questionJsonEl.value); const url=editingQid?`/api/surveys/${surveyId}/questions/${editingQid}`:`/api/surveys/${surveyId}/questions`; await api(url,{method:editingQid?'PUT':'POST',body:JSON.stringify(data)}); resetQuestionForm(); await load();}catch(e){showError(e)}}
-function editQuestion(qid){const q=survey.questions.find(x=>x.question_id===qid);editingQid=qid;formTitleEl.textContent='编辑题目';document.getElementById('save-question').textContent='保存题目';questionJsonEl.value=JSON.stringify(q,null,2);}
-function resetQuestionForm(){editingQid=null;formTitleEl.textContent='添加题目';document.getElementById('save-question').textContent='添加题目';questionJsonEl.value=JSON.stringify(examples.single_choice,null,2);}
-async function removeQuestion(qid){if(!confirm('确认删除该题目？'))return;try{await api(`/api/surveys/${surveyId}/questions/${qid}`,{method:'DELETE'});await load();}catch(e){showError(e)}}
-async function move(index,delta){const ids=survey.questions.map(q=>q.question_id);[ids[index],ids[index+delta]]=[ids[index+delta],ids[index]];try{await api(`/api/surveys/${surveyId}/questions/order`,{method:'PUT',body:JSON.stringify({question_ids:ids})});await load();}catch(e){showError(e)}}
-async function publishSurvey(){try{await api(`/api/surveys/${surveyId}/publish`,{method:'POST',body:'{}'});location.reload();}catch(e){showError(e)}}
-async function closeSurvey(){try{await api(`/api/surveys/${surveyId}/close`,{method:'POST',body:'{}'});location.reload();}catch(e){showError(e)}}
-load();
+const surveyId='{{ survey_id }}'; let survey, editingQid=null, library=[],banks=[];
+const $=id=>document.getElementById(id), esc=v=>{const e=document.createElement('div');e.textContent=v??'';return e.innerHTML};
+async function load(){try{survey=await api(`/api/surveys/${surveyId}`);$('status').textContent=survey.status;$('survey-title').value=survey.title;$('description').value=survey.description;$('anonymous').checked=survey.allow_anonymous;$('multiple').checked=survey.allow_multiple_submissions;$('deadline').value=survey.deadline?survey.deadline.slice(0,16):'';const frozen=survey.status!=='draft';document.querySelectorAll('.editable input,.editable textarea,.editable select,.editable button,#save-info,#publish-button').forEach(e=>e.disabled=frozen);$('survey-title').disabled=$('description').disabled=$('anonymous').disabled=$('multiple').disabled=$('deadline').disabled=frozen;$('close-button').disabled=survey.status!=='published';if(survey.status==='published'){$('fill-link').hidden=false;$('fill-link').href=`/survey/${survey.public_id}`;}renderQuestions();if(!frozen)await loadLibrary();}catch(e){showError(e)}}
+function renderQuestions(){const frozen=survey.status!=='draft';$('questions').innerHTML=survey.questions.length?survey.questions.map((q,i)=>`<article class="question"><div><strong>${i+1}. ${esc(q.title)}</strong><span class="badge">v${q.version_no} · ${q.type}</span><small>${q.required?'必答':'选答'} · ${esc(q.question_id)}</small></div><div class="actions"><button onclick="move(${i},-1)" ${frozen||i===0?'disabled':''}>↑</button><button onclick="move(${i},1)" ${frozen||i===survey.questions.length-1?'disabled':''}>↓</button><button onclick="editQuestion('${q.question_id}')" ${frozen?'disabled':''}>创建新版本</button><button class="danger" onclick="removeQuestion('${q.question_id}')" ${frozen?'disabled':''}>移出</button></div></article>`).join(''):'<p class="hint">尚未添加题目。</p>';const opts=survey.questions.map(q=>`<option value="${q.question_id}">${esc(q.title)}</option>`).join('');$('jump-source').innerHTML=opts;$('jump-target').innerHTML=opts;refreshJumpOperators();renderJumpRules();}
+function toggleFields(){const t=$('q-type').value;$('options-wrap').hidden=!['single_choice','multiple_choice'].includes(t);$('validation-wrap').hidden=t==='single_choice';}
+function questionPayload(){const type=$('q-type').value,data={type,title:$('q-title').value,required:$('q-required').checked};if(['single_choice','multiple_choice'].includes(type)){const old=editingQid?survey.questions.find(q=>q.question_id===editingQid):null;data.options=$('q-options').value.split('\n').map(x=>x.trim()).filter(Boolean).map((label,i)=>({label,option_id:old?.options?.[i]?.label===label?old.options[i].option_id:undefined}));}const min=$('q-min').value,max=$('q-max').value;if(type==='multiple_choice')data.validation={...(min!==''?{min_choices:Number(min)}:{}),...(max!==''?{max_choices:Number(max)}:{})};if(type==='text')data.validation={...(min!==''?{min_length:Number(min)}:{}),...(max!==''?{max_length:Number(max)}:{})};if(type==='number')data.validation={...(min!==''?{min:Number(min)}:{}),...(max!==''?{max:Number(max)}:{})};return data;}
+async function saveQuestion(){try{const data=questionPayload(),url=editingQid?`/api/surveys/${surveyId}/questions/${editingQid}`:`/api/surveys/${surveyId}/questions`;await api(url,{method:editingQid?'PUT':'POST',body:JSON.stringify(data)});resetQuestionForm();await load();}catch(e){showError(e)}}
+function editQuestion(qid){const q=survey.questions.find(x=>x.question_id===qid);editingQid=qid;$('form-title').textContent=`从 v${q.version_no} 创建新版本`;$('save-question').textContent='创建版本并切换本问卷';$('q-type').value=q.type;$('q-title').value=q.title;$('q-required').checked=q.required;$('q-options').value=(q.options||[]).map(o=>o.label).join('\n');const v=q.validation||{};$('q-min').value=v.min_choices??v.min_length??v.min??'';$('q-max').value=v.max_choices??v.max_length??v.max??'';toggleFields();scrollTo({top:$('form-title').offsetTop-30,behavior:'smooth'});}
+function resetQuestionForm(){editingQid=null;$('form-title').textContent='新建题目并加入问卷';$('save-question').textContent='新建并加入';$('q-type').value='single_choice';$('q-title').value='';$('q-options').value='选项A\n选项B';$('q-min').value=$('q-max').value='';$('q-required').checked=false;toggleFields();}
+async function loadLibrary(){[library,banks]=await Promise.all([api('/api/questions'),api('/api/question-banks')]);$('library-bank').innerHTML='<option value="">全部可用题目</option>'+banks.map(b=>`<option value="${b._id}">题库：${esc(b.name)}</option>`).join('');await filterLibrary();}
+async function filterLibrary(){let available=library;const bankId=$('library-bank').value;if(bankId){const bank=await api(`/api/question-banks/${bankId}`),ids=new Set(bank.entries.filter(x=>x.usable).map(x=>x.question_id));available=library.filter(q=>ids.has(q._id));}$('library-question').innerHTML=available.map(q=>`<option value="${q._id}">${esc(q.title)}（${q.access==='owner'?'我的':'共享'}）</option>`).join('');await loadVersions();}
+async function loadVersions(){const id=$('library-question').value;if(!id){$('library-version').innerHTML='';return;}const versions=await api(`/api/questions/${id}/versions`);$('library-version').innerHTML=versions.map(v=>`<option value="${v._id}" ${v._id===library.find(q=>q._id===id)?.current_version_id?'selected':''}>v${v.version_no} · ${esc(v.text)}</option>`).join('');}
+async function addFromLibrary(){try{await api(`/api/surveys/${surveyId}/questions`,{method:'POST',body:JSON.stringify({question_id:$('library-question').value,question_version_id:$('library-version').value,required:$('library-required').checked,jump_rules:[]})});await load();}catch(e){showError(e)}}
+function refreshJumpOperators(){const q=survey?.questions.find(x=>x.question_id===$('jump-source').value),ops=q?.type==='single_choice'?['equals']:q?.type==='multiple_choice'?['contains_any','contains_all','equals']:q?.type==='number'?['equals','lt','lte','gt','gte']:[];$('jump-operator').innerHTML=ops.map(x=>`<option>${x}</option>`).join('');renderJumpRules();}
+function jumpValue(q,raw){if(q.type==='number')return Number(raw);if(q.type==='single_choice'){const o=q.options.find(x=>x.label===raw||x.option_id===raw);if(!o)throw new Error('比较值必须是有效选项文字');return o.option_id;}if(q.type==='multiple_choice')return raw.split(',').map(x=>{const o=q.options.find(y=>y.label===x.trim()||y.option_id===x.trim());if(!o)throw new Error('比较值必须是逗号分隔的有效选项文字');return o.option_id;});return raw;}
+async function addJumpRule(){try{const q=survey.questions.find(x=>x.question_id===$('jump-source').value),rules=[...(q.jump_rules||[]),{operator:$('jump-operator').value,value:jumpValue(q,$('jump-value').value),target_question_id:$('jump-target').value}];await api(`/api/surveys/${surveyId}/questions/${q.question_id}`,{method:'PUT',body:JSON.stringify({jump_rules:rules})});await load();}catch(e){showError(e)}}
+async function clearJumpRules(){const qid=$('jump-source').value;if(!qid)return;try{await api(`/api/surveys/${surveyId}/questions/${qid}`,{method:'PUT',body:JSON.stringify({jump_rules:[]})});await load();}catch(e){showError(e)}}
+function renderJumpRules(){const q=survey?.questions.find(x=>x.question_id===$('jump-source').value);$('jump-rules').textContent=(q?.jump_rules||[]).length?`${q.jump_rules.length} 条规则，按顺序匹配。`:'当前来源题目没有跳转规则。';}
+async function saveInfo(){try{await api(`/api/surveys/${surveyId}`,{method:'PUT',body:JSON.stringify({title:$('survey-title').value,description:$('description').value,deadline:$('deadline').value||null,allow_anonymous:$('anonymous').checked,allow_multiple_submissions:$('multiple').checked})});alert('已保存');}catch(e){showError(e)}}
+async function removeQuestion(qid){if(confirm('仅从本问卷移出，确认吗？'))try{await api(`/api/surveys/${surveyId}/questions/${qid}`,{method:'DELETE'});await load();}catch(e){showError(e)}}
+async function move(i,d){const ids=survey.questions.map(q=>q.question_id);[ids[i],ids[i+d]]=[ids[i+d],ids[i]];await api(`/api/surveys/${surveyId}/questions/order`,{method:'PUT',body:JSON.stringify({question_ids:ids})});await load();}
+async function publishSurvey(){try{await api(`/api/surveys/${surveyId}/publish`,{method:'POST',body:'{}'});location.reload();}catch(e){showError(e)}}async function closeSurvey(){try{await api(`/api/surveys/${surveyId}/close`,{method:'POST',body:'{}'});location.reload();}catch(e){showError(e)}}
+toggleFields();load();
 </script>
 {% endblock %}
-

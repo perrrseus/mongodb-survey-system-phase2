@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}我的题目{% endblock %}
+{% block content %}
+<section class="card"><div class="row"><h1>我的题目与共享题目</h1><label><input id="archived" type="checkbox" onchange="load()"> 显示已归档</label></div><div id="questions"></div></section>
+<section class="card"><h2>创建独立题目</h2><form id="create-form"><div class="grid2"><label>题型<select id="type"><option value="single_choice">单选</option><option value="multiple_choice">多选</option><option value="text">文本</option><option value="number">数字</option></select></label><label>题干<input id="text" required></label></div><label>选项（选择题每行一个）<textarea id="options">选项A
+选项B</textarea></label><button>创建</button></form></section>
+<section class="card" id="details" hidden><div class="row"><h2 id="detail-title">版本历史</h2><button class="secondary" onclick="closeDetails()">关闭</button></div><div id="versions"></div><div id="version-stats"></div><h3>创建新版本</h3><label>新题干<input id="version-text"></label><button onclick="newVersion()">基于当前版本创建</button></section>
+{% endblock %}
+{% block scripts %}
+<script>
+let selected=null,rows=[];const $=id=>document.getElementById(id),esc=v=>{const e=document.createElement('div');e.textContent=v??'';return e.innerHTML};
+async function load(){try{rows=await api('/api/questions'+($('archived').checked?'?include_archived=1':''));$('questions').innerHTML=rows.length?rows.map(q=>`<article class="question"><div><strong>${esc(q.title)}</strong><span class="badge">${q.access==='owner'?'我的':'共享'} · ${q.status}</span><small>${q.type} · 当前 v${q.current_version.version_no}</small></div><div class="actions"><button onclick="history('${q._id}')">版本</button><button onclick="usages('${q._id}')">使用情况</button>${q.access==='owner'?`<button onclick="share('${q._id}')">共享</button><button class="danger" onclick="archiveQ('${q._id}')" ${q.status==='archived'?'disabled':''}>归档</button>`:`<button onclick="derive('${q._id}')">创建派生题</button>`}</div></article>`).join(''):'<p class="hint">暂无题目。</p>';}catch(e){showError(e)}}
+function payload(){const type=$('type').value,data={type,text:$('text').value};if(['single_choice','multiple_choice'].includes(type))data.options=$('options').value.split('\n').map(x=>x.trim()).filter(Boolean).map(text=>({text}));return data;}
+$('create-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/questions',{method:'POST',body:JSON.stringify(payload())});e.target.reset();await load();}catch(x){showError(x)}};
+async function history(id){selected=id;const q=rows.find(x=>x._id===id),versions=await api(`/api/questions/${id}/versions`);$('details').hidden=false;$('version-stats').innerHTML='';$('detail-title').textContent=`${q.title} · 版本历史`;$('version-text').value=q.title;$('versions').innerHTML=versions.map(v=>`<article class="question"><div><strong>v${v.version_no} ${esc(v.text)}</strong><small>父版本：${esc(v.parent_version_id||'无')}</small></div><div class="actions"><button onclick="restore('${v._id}')" ${v._id===q.current_version_id?'disabled':''}>设为当前</button><button class="secondary" onclick="versionStats('${v._id}')">跨问卷统计</button></div></article>`).join('');}
+async function newVersion(){try{await api(`/api/questions/${selected}/versions`,{method:'POST',body:JSON.stringify({text:$('version-text').value})});await load();await history(selected);}catch(e){showError(e)}}
+async function restore(vid){try{await api(`/api/questions/${selected}/restore`,{method:'POST',body:JSON.stringify({question_version_id:vid})});await load();await history(selected);}catch(e){showError(e)}}
+async function versionStats(vid){try{const s=await api(`/api/questions/${selected}/versions/${vid}/statistics`);let body=s.counts?'<ul>'+Object.entries(s.counts).map(([k,v])=>`<li>${esc(s.options?.find(o=>o.option_id===k)?.label||k)}：${v}</li>`).join('')+'</ul>':`<p>${esc((s.values||[]).join('、')||'暂无回答')}</p>`;$('version-stats').innerHTML=`<h3>该版本跨问卷统计</h3><p>纳入问卷：${s.survey_count}；提交记录：${s.response_count}</p>${body}${s.average!==undefined?`<p>平均值：${s.average??'暂无'}</p>`:''}`;}catch(e){showError(e)}}
+async function share(id){const names=prompt('输入共享用户名，多个用户名用逗号分隔；留空表示取消全部共享');if(names===null)return;try{await api(`/api/questions/${id}/sharing`,{method:'PUT',body:JSON.stringify({usernames:names.split(',').map(x=>x.trim()).filter(Boolean)})});alert('共享名单已更新');}catch(e){showError(e)}}
+async function derive(id){try{await api(`/api/questions/${id}/derive`,{method:'POST',body:JSON.stringify({})});await load();}catch(e){showError(e)}}
+async function archiveQ(id){if(!confirm('归档后不能新增引用，但已有问卷和回答不受影响。继续？'))return;try{await api(`/api/questions/${id}/archive`,{method:'POST',body:'{}'});await load();}catch(e){showError(e)}}
+async function usages(id){try{const data=await api(`/api/questions/${id}/usages`);alert(data.length?data.map(x=>`${x.title}（${x.status}）`).join('\n'):'当前账号可查看的问卷中尚未使用');}catch(e){showError(e)}}
+function closeDetails(){$('details').hidden=true;selected=null}load();
+</script>
+{% endblock %}

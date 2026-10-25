@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}个人题库{% endblock %}
+{% block content %}
+<section class="card"><h1>个人题库</h1><form id="bank-form" class="inline-form"><input id="bank-name" required placeholder="题库名称"><input id="bank-description" placeholder="说明"><button>创建</button></form><div id="banks"></div></section>
+<section class="card" id="bank-detail" hidden><div class="row"><h2 id="bank-title"></h2><button class="danger" onclick="deleteBank()">删除题库</button></div><div class="inline-form"><select id="question-select"></select><button onclick="addQuestion()">加入题目</button></div><div id="entries"></div></section>
+{% endblock %}
+{% block scripts %}
+<script>
+let banks=[],questions=[],selected=null;const $=id=>document.getElementById(id),esc=v=>{const e=document.createElement('div');e.textContent=v??'';return e.innerHTML};
+async function load(){try{[banks,questions]=await Promise.all([api('/api/question-banks'),api('/api/questions')]);$('banks').innerHTML=banks.length?banks.map(b=>`<article class="question"><div><strong>${esc(b.name)}</strong><small>${esc(b.description)} · ${b.question_ids.length} 题</small></div><button onclick="openBank('${b._id}')">管理</button></article>`).join(''):'<p class="hint">暂无题库。</p>';$('question-select').innerHTML=questions.map(q=>`<option value="${q._id}">${esc(q.title)}</option>`).join('');if(selected)await openBank(selected);}catch(e){showError(e)}}
+$('bank-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/question-banks',{method:'POST',body:JSON.stringify({name:$('bank-name').value,description:$('bank-description').value})});e.target.reset();await load();}catch(x){showError(x)}};
+async function openBank(id){selected=id;const bank=await api(`/api/question-banks/${id}`);$('bank-detail').hidden=false;$('bank-title').textContent=bank.name;$('entries').innerHTML=bank.entries.length?bank.entries.map(x=>`<article class="question"><div><strong>${x.usable?esc(x.question.title):esc(x.question_id)}</strong><span class="badge">${x.usable?'可用':'不可用'}</span></div><button class="danger" onclick="removeQuestion('${x.question_id}')">移出</button></article>`).join(''):'<p class="hint">题库为空。</p>';}
+async function addQuestion(){try{await api(`/api/question-banks/${selected}/questions/${$('question-select').value}`,{method:'PUT',body:'{}'});await load();}catch(e){showError(e)}}
+async function removeQuestion(id){try{await api(`/api/question-banks/${selected}/questions/${id}`,{method:'DELETE'});await load();}catch(e){showError(e)}}
+async function deleteBank(){if(!confirm('删除题库不会删除题目。继续？'))return;try{await api(`/api/question-banks/${selected}`,{method:'DELETE'});selected=null;$('bank-detail').hidden=true;await load();}catch(e){showError(e)}}load();
+</script>
+{% endblock %}
