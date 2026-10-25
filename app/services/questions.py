@@ -30,6 +30,12 @@ def normalize_version(payload, existing=None):
         raw_options = payload.get("options", existing.get("options", []))
         if not isinstance(raw_options, list):
             raise BusinessError("options必须是数组")
+        # Match unchanged option text across the whole parent version rather
+        # than by array position. Reordering therefore retains stable IDs and
+        # keeps survey jump rules that point at those IDs valid.
+        reusable_ids = {}
+        for old_option in existing.get("options", []):
+            reusable_ids.setdefault(old_option.get("text"), []).append(old_option.get("option_id"))
         options = []
         for option in raw_options:
             if not isinstance(option, dict):
@@ -37,7 +43,12 @@ def normalize_version(payload, existing=None):
             label = option.get("text", option.get("label"))
             if not isinstance(label, str):
                 raise BusinessError("每个选项必须包含字符串text或label")
-            options.append({"option_id": option.get("option_id") or new_id("opt"), "text": label})
+            option_id = option.get("option_id")
+            if option_id is not None and not isinstance(option_id, str):
+                raise BusinessError("option_id必须是字符串")
+            if not option_id and reusable_ids.get(label):
+                option_id = reusable_ids[label].pop(0)
+            options.append({"option_id": option_id or new_id("opt"), "text": label})
         version["options"] = options
 
     if qtype in {"multiple_choice", "text", "number"}:

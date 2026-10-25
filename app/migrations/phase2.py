@@ -74,10 +74,17 @@ def plan_survey(survey):
 def migrate(db, *, apply=False, backup_confirmed=False):
     if apply and not backup_confirmed:
         raise RuntimeError("写入迁移前必须完成数据库备份，并显式传入 backup_confirmed=True")
-    report = {"mode": "apply" if apply else "dry-run", "surveys_scanned": 0, "surveys_migrated": 0, "surveys_skipped": 0, "questions_created": 0, "versions_created": 0, "responses_migrated": 0}
+    report = {"mode": "apply" if apply else "dry-run", "surveys_scanned": 0, "surveys_migrated": 0, "surveys_skipped": 0, "questions_created": 0, "versions_created": 0, "responses_migrated": 0, "anonymous_respondents_removed": 0}
     for survey in db.surveys.find({}):
         report["surveys_scanned"] += 1
+        anonymous_filter = {"survey_id": survey["_id"], "respondent_id": {"$exists": True}}
+        if survey.get("allow_anonymous"):
+            report["anonymous_respondents_removed"] += db.responses.count_documents(anonymous_filter)
         if is_phase2_survey(survey):
+            # Re-running the fixed migration also repairs databases migrated by
+            # the earlier phase-2 script without duplicating questions.
+            if apply and survey.get("allow_anonymous"):
+                db.responses.update_many(anonymous_filter, {"$unset": {"respondent_id": ""}})
             report["surveys_skipped"] += 1
             continue
         mapping, references = plan_survey(survey)
@@ -117,7 +124,10 @@ def migrate(db, *, apply=False, backup_confirmed=False):
             update = {"answers": migrated_answers, "migration.phase2": MIGRATION_NAME}
             if "phase1_answers_backup" not in response:
                 update["phase1_answers_backup"] = deepcopy(response.get("answers", []))
-            db.responses.update_one({"_id": response["_id"]}, {"$set": update})
+            operation = {"$set": update}
+            if survey.get("allow_anonymous"):
+                operation["$unset"] = {"respondent_id": ""}
+            db.responses.update_one({"_id": response["_id"]}, operation)
 
         survey_update = {"questions": references, "migration.phase2": MIGRATION_NAME, "migration.migrated_at": now}
         if "phase1_questions_backup" not in survey:
@@ -148,6 +158,8 @@ def validate_integrity(db):
                     errors.append(f"问卷 {survey['_id']} 存在无效跳转目标")
         for response in db.responses.find({"survey_id": survey["_id"]}):
             checked_answers += len(response.get("answers", []))
+            if survey.get("allow_anonymous") and "respondent_id" in response:
+                errors.append(f"匿名回答 {response['_id']} 仍包含respondent_id")
             backup = response.get("phase1_answers_backup")
             if backup is not None:
                 if len(backup) != len(response.get("answers", [])):

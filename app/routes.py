@@ -84,13 +84,17 @@ def public_survey_or_error(public_id):
 
 def question_summary(question):
     version = get_version(get_db(), question["_id"], question["current_version_id"])
-    return {
+    owner = question["owner_id"] == current_user_id()
+    result = {
         **question,
         "current_version": version,
         "title": version["text"],
         "type": version["type"],
-        "access": "owner" if question["owner_id"] == current_user_id() else "shared",
+        "access": "owner" if owner else "shared",
     }
+    if not owner:
+        result.pop("shared_with", None)
+    return result
 
 
 def validate_new_reference(question, user_id):
@@ -102,6 +106,17 @@ def validate_new_reference(question, user_id):
 
 def reference_index(survey, question_id):
     return next((i for i, item in enumerate(survey.get("questions", [])) if item["question_id"] == question_id), None)
+
+
+def validated_reference_config(payload, existing=None):
+    existing = existing or {}
+    required = payload.get("required", existing.get("required", False))
+    jump_rules = payload.get("jump_rules", existing.get("jump_rules", []))
+    if not isinstance(required, bool):
+        raise BusinessError("required必须是Boolean")
+    if not isinstance(jump_rules, list) or any(not isinstance(rule, dict) for rule in jump_rules):
+        raise BusinessError("jump_rules必须是对象数组")
+    return required, jump_rules
 
 
 @api.post("/auth/register")
@@ -411,7 +426,10 @@ def add_question(survey_id):
     survey = owned_survey(survey_id)
     require_draft(survey)
     payload = body()
+    required, jump_rules = validated_reference_config(payload)
     question_id = payload.get("question_id")
+    if question_id and reference_index(survey, question_id) is not None:
+        raise BusinessError("同一逻辑题目不能在问卷中重复", 409)
     if question_id:
         question = require_question_access(get_db(), question_id, current_user_id())
         validate_new_reference(question, current_user_id())
@@ -420,11 +438,7 @@ def add_question(survey_id):
     else:
         question, version = create_question(get_db(), current_user_id(), payload)
         question_id, version_id = question["_id"], version["_id"]
-    if reference_index(survey, question_id) is not None:
-        raise BusinessError("同一逻辑题目不能在问卷中重复", 409)
-    reference = {"question_id": question_id, "question_version_id": version_id, "required": payload.get("required", False), "jump_rules": payload.get("jump_rules", [])}
-    if not isinstance(reference["required"], bool) or not isinstance(reference["jump_rules"], list):
-        raise BusinessError("required必须是Boolean且jump_rules必须是数组")
+    reference = {"question_id": question_id, "question_version_id": version_id, "required": required, "jump_rules": jump_rules}
     get_db().surveys.update_one({"_id": survey["_id"]}, {"$push": {"questions": reference}})
     return json_result(version_to_runtime(version, reference), 201)
 
@@ -439,9 +453,11 @@ def update_question(survey_id, question_id):
         raise BusinessError("题目不存在", 404)
     payload = body()
     reference = dict(survey["questions"][index])
+    required, jump_rules = validated_reference_config(payload, reference)
     if {"title", "text", "type", "options", "validation"} & set(payload):
         question = require_question_access(get_db(), question_id, current_user_id(), owner=True)
-        version = create_version(get_db(), question, current_user_id(), payload, payload.get("parent_version_id"))
+        parent_version_id = payload.get("parent_version_id") or reference["question_version_id"]
+        version = create_version(get_db(), question, current_user_id(), payload, parent_version_id)
         reference["question_version_id"] = version["_id"]
     elif "question_version_id" in payload:
         question = require_question_access(get_db(), question_id, current_user_id())
@@ -450,11 +466,8 @@ def update_question(survey_id, question_id):
         reference["question_version_id"] = version["_id"]
     else:
         version = get_version(get_db(), question_id, reference["question_version_id"])
-    for key in ("required", "jump_rules"):
-        if key in payload:
-            reference[key] = payload[key]
-    if not isinstance(reference.get("required"), bool) or not isinstance(reference.get("jump_rules"), list):
-        raise BusinessError("required必须是Boolean且jump_rules必须是数组")
+    reference["required"] = required
+    reference["jump_rules"] = jump_rules
     survey["questions"][index] = reference
     get_db().surveys.update_one({"_id": survey["_id"]}, {"$set": {"questions": survey["questions"]}})
     return json_result(version_to_runtime(version, reference))

@@ -34,7 +34,7 @@ python -m app.migrations.phase2 --apply --backup-confirmed
 mongosh mongodb_survey_system schemas/mongo_validators.js
 ```
 
-迁移以“问卷 ID + 旧题目 ID”生成确定性映射，不按题干合并；重复执行会跳过已迁移问卷。原始嵌入题目和答案分别保留在 `phase1_questions_backup` 与 `phase1_answers_backup`，并在写入后检查题目/版本引用、回答引用和跳转目标。生产回滚首选停止应用后用迁移前的 `mongodump` 恢复；不要把文档内备份字段当成完整数据库备份。
+迁移以“问卷 ID + 旧题目 ID”生成确定性映射，不按题干合并；重复执行会跳过已迁移问卷，并清理匿名问卷历史回答中第一阶段遗留的 `respondent_id`。原始嵌入题目和答案分别保留在 `phase1_questions_backup` 与 `phase1_answers_backup`，并在写入后检查题目/版本引用、回答引用、匿名身份字段和跳转目标。生产回滚首选停止应用后用迁移前的 `mongodump` 恢复；不要把文档内备份字段当成完整数据库备份。
 
 全新开发库无需执行迁移，直接运行 validator 脚本即可。
 

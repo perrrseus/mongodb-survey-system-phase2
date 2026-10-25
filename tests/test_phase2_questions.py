@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from bson import ObjectId
 
 from .conftest import create_survey, register
@@ -176,3 +178,98 @@ def test_phase2_pages_render(logged_in):
         response = logged_in.get(url)
         assert response.status_code == 200
         assert b"<!doctype html>" in response.data
+
+
+def test_editing_survey_historical_version_uses_bound_version_as_parent(logged_in, db):
+    question = create_question(logged_in)
+    qid, v1 = question["_id"], question["current_version_id"]
+    v2 = logged_in.post(f"/api/questions/{qid}/versions", json={"text": "全局第二版"}).get_json()["data"]
+    survey = create_survey(logged_in, title="仍使用第一版")
+    add_reference(logged_in, survey["_id"], qid, v1)
+
+    response = logged_in.put(
+        f"/api/surveys/{survey['_id']}/questions/{qid}",
+        json={"text": "从问卷第一版编辑"},
+    )
+    assert response.status_code == 200
+    created_version_id = response.get_json()["data"]["question_version_id"]
+    created_version = db.question_versions.find_one({"_id": created_version_id})
+    assert created_version["version_no"] == v2["version_no"] + 1
+    assert created_version["parent_version_id"] == v1
+
+
+def test_reordering_options_preserves_ids_and_existing_jump_rules(logged_in, db):
+    question = create_question(logged_in, {
+        "type": "single_choice", "text": "入口",
+        "options": [{"text": "A"}, {"text": "B"}, {"text": "C"}],
+    })
+    target = create_question(logged_in, {"type": "text", "text": "终点", "validation": {}})
+    qid = question["_id"]
+    option_ids = {item["text"]: item["option_id"] for item in question["current_version"]["options"]}
+    survey = create_survey(logged_in, title="重排选项")
+    add_reference(logged_in, survey["_id"], qid)
+    add_reference(logged_in, survey["_id"], target["_id"], required=False)
+    rule = {"operator": "equals", "value": option_ids["A"], "target_question_id": target["_id"]}
+    assert logged_in.put(f"/api/surveys/{survey['_id']}/questions/{qid}", json={"jump_rules": [rule]}).status_code == 200
+
+    reordered = logged_in.put(
+        f"/api/surveys/{survey['_id']}/questions/{qid}",
+        json={"options": [{"label": "C"}, {"label": "A"}, {"label": "B"}]},
+    )
+    assert reordered.status_code == 200
+    runtime = reordered.get_json()["data"]
+    assert [(item["label"], item["option_id"]) for item in runtime["options"]] == [
+        ("C", option_ids["C"]), ("A", option_ids["A"]), ("B", option_ids["B"]),
+    ]
+    stored_survey = db.surveys.find_one({"_id": ObjectId(survey["_id"])})
+    assert stored_survey["questions"][0]["jump_rules"] == [rule]
+    assert logged_in.post(f"/api/surveys/{survey['_id']}/publish", json={}).status_code == 200
+
+
+def test_invalid_reference_input_has_no_database_side_effects(logged_in, db):
+    survey = create_survey(logged_in, title="副作用检查")
+    before = (db.questions.count_documents({}), db.question_versions.count_documents({}))
+    invalid_add = logged_in.post(
+        f"/api/surveys/{survey['_id']}/questions",
+        json={**choice(), "required": "yes", "jump_rules": []},
+    )
+    assert invalid_add.status_code == 400
+    assert (db.questions.count_documents({}), db.question_versions.count_documents({})) == before
+    assert db.surveys.find_one({"_id": ObjectId(survey["_id"])})["questions"] == []
+
+    question = create_question(logged_in)
+    add_reference(logged_in, survey["_id"], question["_id"])
+    current_before = db.questions.find_one({"_id": question["_id"]})["current_version_id"]
+    version_count = db.question_versions.count_documents({"question_id": question["_id"]})
+    invalid_update = logged_in.put(
+        f"/api/surveys/{survey['_id']}/questions/{question['_id']}",
+        json={"text": "不得落库", "jump_rules": "not-an-array"},
+    )
+    assert invalid_update.status_code == 400
+    assert db.question_versions.count_documents({"question_id": question["_id"]}) == version_count
+    assert db.questions.find_one({"_id": question["_id"]})["current_version_id"] == current_before
+
+
+def test_shared_question_hides_full_recipient_list_from_non_owner(client):
+    register(client, "Owner")
+    question = create_question(client)
+    client.post("/api/auth/logout", json={})
+    register(client, "Bob")
+    client.post("/api/auth/logout", json={})
+    register(client, "Carol")
+    login(client, "Owner")
+    client.put(f"/api/questions/{question['_id']}/sharing", json={"usernames": ["Bob", "Carol"]})
+    owner_view = client.get(f"/api/questions/{question['_id']}").get_json()["data"]
+    assert len(owner_view["shared_with"]) == 2
+
+    login(client, "Bob")
+    shared_view = client.get(f"/api/questions/{question['_id']}").get_json()["data"]
+    listed_view = next(item for item in client.get("/api/questions").get_json()["data"] if item["_id"] == question["_id"])
+    assert "shared_with" not in shared_view
+    assert "shared_with" not in listed_view
+
+
+def test_filling_and_statistics_templates_do_not_inject_user_content_with_inner_html():
+    template_dir = Path(__file__).parents[1] / "app" / "templates"
+    assert "innerHTML" not in (template_dir / "fill.html").read_text(encoding="utf-8")
+    assert "innerHTML" not in (template_dir / "statistics.html").read_text(encoding="utf-8")
